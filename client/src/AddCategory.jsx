@@ -69,40 +69,44 @@ const COLOR_THEMES = [
   { bg: "#f1f5f9", color: "#475569", name: "Slate" },
 ];
 
-function AddCategory({ onAdd, onClose }) {
-  const [name, setName] = useState("");
-  const [iconKey, setIconKey] = useState("Coffee");
-  const [colorIndex, setColorIndex] = useState(0);
+function AddCategory({ category, onSave, onClose }) {
+  const [name, setName] = useState(category?.name || "");
+  const [iconKey, setIconKey] = useState(AVAILABLE_ICONS[category?.icon] ? category.icon : "Coffee");
+  const [colorIndex, setColorIndex] = useState(Math.max(0, COLOR_THEMES.findIndex((theme) => theme.color === category?.color)));
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     function handleKeyDown(event) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isSaving) {
         onClose();
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [isSaving, onClose]);
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
 
     const trimmedName = name.trim();
     if (!trimmedName) return;
 
     const selectedTheme = COLOR_THEMES[colorIndex];
-    onAdd({
-      name: trimmedName,
-      icon: AVAILABLE_ICONS[iconKey],
-      bg: selectedTheme.bg,
-      color: selectedTheme.color,
-    });
-    onClose();
+    setIsSaving(true);
+    setError("");
+    try {
+      await onSave({ name: trimmedName, icon: iconKey, color: selectedTheme.color });
+    } catch (saveError) {
+      setError(saveError.message || "Couldn't save this category.");
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   return (
-    <div className="add-category-overlay" onClick={onClose}>
+    <div className="add-category-overlay" onClick={isSaving ? undefined : onClose}>
       <section
         className="add-category-dialog"
         role="dialog"
@@ -113,13 +117,14 @@ function AddCategory({ onAdd, onClose }) {
         <header className="add-category-header">
           <div>
             <p className="add-category-eyebrow">Personalize your budget</p>
-            <h2 id="add-category-title">Add category</h2>
+            <h2 id="add-category-title">{category ? "Edit category" : "Add category"}</h2>
           </div>
           <button
             className="add-category-close"
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
+            disabled={isSaving}
           >
             <X size={19} />
           </button>
@@ -127,6 +132,7 @@ function AddCategory({ onAdd, onClose }) {
 
         <form onSubmit={handleSubmit}>
           <div className="add-category-body">
+            {error && <p role="alert" className="add-category-error">{error}</p>}
             <div className="add-category-field">
               <label htmlFor="category-name">Category name</label>
               <input
@@ -182,11 +188,11 @@ function AddCategory({ onAdd, onClose }) {
           </div>
 
           <footer className="add-category-footer">
-            <button className="add-category-cancel" type="button" onClick={onClose}>
+            <button className="add-category-cancel" type="button" onClick={onClose} disabled={isSaving}>
               Cancel
             </button>
-            <button className="add-category-save" type="submit" disabled={!name.trim()}>
-              Add category
+            <button className="add-category-save" type="submit" disabled={!name.trim() || isSaving}>
+              {isSaving ? "Saving…" : category ? "Save changes" : "Add category"}
             </button>
           </footer>
         </form>

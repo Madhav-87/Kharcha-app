@@ -19,18 +19,30 @@ import {
 	Wallet,
 } from 'lucide-react'
 import Sidebar from './Sidebar'
+import { apiRequest } from './api'
 import './UPIPay.css'
 
-const spendingCategories = [
-	{ name: 'Food', icon: Utensils, color: '#4338ca', background: '#e0e7ff' },
-	{ name: 'Transport', icon: Bus, color: '#c2410c', background: '#ffedd5' },
-	{ name: 'Shopping', icon: ShoppingBag, color: '#be185d', background: '#fce7f3' },
-	{ name: 'Bills', icon: Smartphone, color: '#0369a1', background: '#e0f2fe' },
-	{ name: 'Rent', icon: Home, color: '#047857', background: '#d1fae5' },
-	{ name: 'Entertainment', icon: Film, color: '#7e22ce', background: '#f3e8ff' },
-]
+const CATEGORY_ICONS = { Utensils, Bus, ShoppingBag, Smartphone, Home, Film }
+const UPI_ID_PATTERN = /^[A-Za-z0-9._-]{2,64}@[A-Za-z]{2,32}$/
 
 const paymentSteps = ['Category', 'Amount', 'Receiver', 'Review']
+
+function newIdempotencyKey() {
+	return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+function iconForCategory(category) {
+	const categoryName = String(category?.name || '').toLowerCase()
+	const iconName = category?.effective_icon || category?.icon
+	if (CATEGORY_ICONS[iconName]) return CATEGORY_ICONS[iconName]
+	if (categoryName.includes('food')) return Utensils
+	if (categoryName.includes('transport')) return Bus
+	if (categoryName.includes('shop')) return ShoppingBag
+	if (categoryName.includes('bill') || categoryName.includes('recharge')) return Smartphone
+	if (categoryName.includes('rent') || categoryName.includes('home')) return Home
+	if (categoryName.includes('entertainment')) return Film
+	return Wallet
+}
 
 function readUpiQr(payload) {
 	if (payload.length > 2048) {
@@ -78,22 +90,22 @@ function readUpiQr(payload) {
 	return { upiId, name, amount: Number(amount) > 0 ? amount : '', note, payload: decodedValue }
 }
 
-function createUpiPaymentLink({ upiId, name, amount, note }) {
-	const parameters = new URLSearchParams({ pa: upiId, cu: 'INR' })
-
-	if (name) parameters.set('pn', name)
-	if (amount) parameters.set('am', amount)
-	if (note) parameters.set('tn', note)
-
-	return `upi://pay?${parameters.toString()}`
-}
-
 function UPIPay() {
+	const [availableCategories, setAvailableCategories] = useState([])
+	const [upiApps, setUpiApps] = useState([])
+	const [savedPayees, setSavedPayees] = useState([])
+	const [savedPayeesError, setSavedPayeesError] = useState('')
+	const [selectedPayeePublicId, setSelectedPayeePublicId] = useState('')
+	const [selectedUpiApp, setSelectedUpiApp] = useState('')
+	const [isLoadingOptions, setIsLoadingOptions] = useState(true)
+	const [paymentIntent, setPaymentIntent] = useState(null)
+	const [paymentStatus, setPaymentStatus] = useState(null)
+	const [idempotencyKey, setIdempotencyKey] = useState('')
+	const [isSubmittingPayment, setIsSubmittingPayment] = useState(false)
 	const [step, setStep] = useState('category')
 	const [category, setCategory] = useState(null)
 	const [amount, setAmount] = useState('')
 	const [amountFromQr, setAmountFromQr] = useState(false)
-	const [receiverPhone, setReceiverPhone] = useState('')
 	const [receiverUpiId, setReceiverUpiId] = useState('')
 	const [receiverName, setReceiverName] = useState('')
 	const [qrPayload, setQrPayload] = useState('')
@@ -104,23 +116,40 @@ function UPIPay() {
 	const [scanError, setScanError] = useState('')
 	const [error, setError] = useState('')
 	const [copyMessage, setCopyMessage] = useState('')
+	const [optionsError, setOptionsError] = useState('')
+	const [optionsReloadKey, setOptionsReloadKey] = useState(0)
 
-	const paymentLink = receiverUpiId
-		? createUpiPaymentLink({
-			upiId: receiverUpiId,
-			name: receiverName,
-			amount,
-			note: qrNote || `${category?.name || 'Expense'} payment`,
-		})
-		: ''
-	const phonePaymentRequest = receiverPhone
-		? {
-			receiverPhone,
-			amount: Number(amount),
-			currency: 'INR',
-			category: category?.name || 'Expense',
-		}
-		: null
+	useEffect(() => {
+		const controller = new AbortController()
+		Promise.allSettled([
+			apiRequest('/categories/?include_hidden=false', { signal: controller.signal }),
+			apiRequest('/payments/upi-apps/', { signal: controller.signal }),
+			apiRequest('/payees/', { signal: controller.signal }),
+		])
+			.then(([categoryResult, appResult, payeeResult]) => {
+				if (categoryResult.status === 'fulfilled') {
+					setAvailableCategories(Array.isArray(categoryResult.value?.data) ? categoryResult.value.data : [])
+				} else if (categoryResult.reason?.name !== 'AbortError') {
+					setOptionsError(categoryResult.reason?.message || "Couldn't load categories.")
+				}
+				if (appResult.status === 'fulfilled') {
+					setUpiApps(Array.isArray(appResult.value?.data) ? appResult.value.data : [])
+				} else if (appResult.reason?.name !== 'AbortError') {
+					setOptionsError(appResult.reason?.message || "Couldn't load UPI app options.")
+				}
+				if (payeeResult.status === 'fulfilled' && Array.isArray(payeeResult.value?.data)) {
+					setSavedPayees(payeeResult.value.data)
+				} else if (payeeResult.status === 'rejected' && payeeResult.reason?.name !== 'AbortError') {
+					setSavedPayeesError(payeeResult.reason?.message || "Couldn't load saved payees.")
+				}
+			})
+			.finally(() => {
+				if (!controller.signal.aborted) setIsLoadingOptions(false)
+			})
+		return () => controller.abort()
+	}, [optionsReloadKey])
+
+	const paymentLink = paymentIntent?.upi_uri || ''
 
 	// Start the device camera only while the scanner panel is open.
 	useEffect(() => {
@@ -182,14 +211,16 @@ function UPIPay() {
 							didCaptureQr = true
 
 							setReceiverUpiId(details.upiId)
-							setReceiverPhone('')
 							setReceiverName(details.name)
+							setSelectedPayeePublicId('')
 							setQrPayload(details.payload)
 							setQrNote(details.note)
 							setAmountFromQr(Boolean(details.amount))
 							if (details.amount) setAmount(details.amount)
 							setCameraOpen(false)
 							setScanError('')
+							setPaymentIntent(null)
+							setIdempotencyKey('')
 							setStep(details.amount || amount ? 'review' : 'amount')
 							void stopScanner()
 						} catch (scanProblem) {
@@ -231,15 +262,18 @@ function UPIPay() {
 
 	const chooseCategory = (selectedCategory) => {
 		setCategory(selectedCategory)
+		setPaymentIntent(null)
+		setIdempotencyKey('')
 		setStep('amount')
 		setError('')
 	}
 
 	const continueToReceiver = (event) => {
 		event.preventDefault()
-
-		if (!amount || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
-			setError('Enter an amount greater than zero.')
+		const amountText = amount.trim()
+		const amountPaise = Math.round(Number(amountText) * 100)
+		if (!/^\d+(?:\.\d{1,2})?$/.test(amountText) || !Number.isSafeInteger(amountPaise) || amountPaise <= 0 || amountPaise > 10_000_000) {
+			setError('Enter an amount from ₹0.01 to ₹100,000 with no more than two decimal places.')
 			return
 		}
 
@@ -249,14 +283,16 @@ function UPIPay() {
 
 	const continueToReview = (event) => {
 		event.preventDefault()
-		const cleanPhone = receiverPhone.replace(/\D/g, '')
-
-		if (cleanPhone.length !== 10) {
-			setError('Enter a valid 10-digit mobile number.')
+		const cleanUpiId = receiverUpiId.trim()
+		if (!UPI_ID_PATTERN.test(cleanUpiId)) {
+			setError('Enter a valid UPI ID or scan a payment QR.')
+			return
+		}
+		if (!receiverName.trim()) {
+			setError('Enter the receiver name shown by your UPI app.')
 			return
 		}
 
-		setReceiverPhone(cleanPhone)
 		setError('')
 		setStep('review')
 	}
@@ -283,22 +319,99 @@ function UPIPay() {
 		}
 	}
 
+	const initiatePayment = async () => {
+		if (paymentIntent || isSubmittingPayment || !category) return
+		const amountPaise = Math.round(Number(amount) * 100)
+		const key = idempotencyKey || newIdempotencyKey()
+		setIdempotencyKey(key)
+		setIsSubmittingPayment(true)
+		setError('')
+		try {
+			const response = await apiRequest('/payments/initiate/', {
+				method: 'POST',
+				headers: { 'Idempotency-Key': key },
+				body: JSON.stringify({
+					amount_paise: amountPaise,
+					category_public_id: category.public_id,
+					...(selectedPayeePublicId
+						? { payee_public_id: selectedPayeePublicId }
+						: { payee_name: receiverName.trim(), payee_upi_id: receiverUpiId.trim() }),
+					note: qrNote.trim() || undefined,
+					...(selectedUpiApp ? { upi_app_code: selectedUpiApp } : {}),
+				}),
+			})
+			const intent = { payment: response?.data?.payment, upi_uri: response?.data?.upi_uri }
+			if (!intent.payment?.public_id || !intent.upi_uri) throw new Error('The server did not return a complete payment intent.')
+			setPaymentIntent(intent)
+			setPaymentStatus(intent.payment)
+		} catch (submitError) {
+			setError(submitError.message || "Couldn't prepare the payment.")
+		} finally {
+			setIsSubmittingPayment(false)
+		}
+	}
+
+	const markPaymentRedirected = () => {
+		if (!paymentIntent?.payment?.public_id) return
+		setStep('handoff')
+		apiRequest(`/payments/${paymentIntent.payment.public_id}/redirected/`, { method: 'POST', keepalive: true })
+			.then((response) => setPaymentStatus(response?.data || paymentStatus))
+			.catch((requestError) => setError(requestError.message || "Couldn't record the UPI handoff."))
+	}
+
+	const reportOutcome = async (outcome) => {
+		if (!paymentIntent?.payment?.public_id || isSubmittingPayment) return
+		setIsSubmittingPayment(true)
+		setError('')
+		try {
+			const response = await apiRequest(`/payments/${paymentIntent.payment.public_id}/report/`, {
+				method: 'POST',
+				body: JSON.stringify({ outcome }),
+			})
+			setPaymentStatus(response?.data || null)
+			setStep(outcome === 'completed' ? 'reported' : 'cancelled')
+		} catch (reportError) {
+			setError(reportError.message || "Couldn't record your payment report.")
+		} finally {
+			setIsSubmittingPayment(false)
+		}
+	}
+
+	const refreshPaymentStatus = async () => {
+		if (!paymentIntent?.payment?.public_id) return
+		setIsSubmittingPayment(true)
+		setError('')
+		try {
+			const response = await apiRequest(`/payments/${paymentIntent.payment.public_id}/`)
+			setPaymentStatus(response?.data || null)
+		} catch (statusError) {
+			setError(statusError.message || "Couldn't refresh payment status.")
+		} finally {
+			setIsSubmittingPayment(false)
+		}
+	}
+
 	const resetPayment = () => {
 		setCameraOpen(false)
 		setCameraStarting(false)
 		setStep('category')
+		setPaymentIntent(null)
 		setCategory(null)
 		setAmount('')
 		setAmountFromQr(false)
-		setReceiverPhone('')
 		setReceiverUpiId('')
 		setReceiverName('')
+			setSelectedPayeePublicId('')
 		setQrPayload('')
 		setQrNote('')
 		setCameraError('')
 		setScanError('')
 		setError('')
 		setCopyMessage('')
+		setPaymentIntent(null)
+		setPaymentStatus(null)
+		setIdempotencyKey('')
+		setSelectedUpiApp('')
 	}
 
 	const stepIndex = paymentSteps.findIndex((item) => item.toLowerCase() === step)
@@ -324,8 +437,9 @@ function UPIPay() {
 
 						<div className="upi-demo-notice" role="note">
 							<ShieldCheck size={18} />
-							<p>Review the recipient and amount in your UPI app before authorizing a transfer.</p>
+							<p>A prepared payment remains pending until a trusted provider confirms the result.</p>
 						</div>
+						{optionsError && <div className="upi-error" role="alert"><span>{optionsError}</span><button type="button" onClick={() => { setOptionsError(''); setIsLoadingOptions(true); setOptionsReloadKey((current) => current + 1) }}>Try again</button></div>}
 
 						{stepIndex >= 0 && (
 							<ol className="upi-step-list" aria-label="Payment steps">
@@ -349,25 +463,26 @@ function UPIPay() {
 										</div>
 									</div>
 
-									<div className="upi-category-grid">
-										{spendingCategories.map((item) => {
-											const Icon = item.icon
+									{isLoadingOptions ? <p role="status">Loading payment categories…</p> : availableCategories.length === 0 ? <p role="status">No available categories. Add or restore a category before starting a payment.</p> : <div className="upi-category-grid">
+										{availableCategories.map((item) => {
+										const Icon = iconForCategory(item)
+										const color = item.effective_color || item.color || '#4338ca'
 
 											return (
 												<button
 													className="upi-category-button"
-													key={item.name}
+												key={item.public_id}
 													type="button"
-													onClick={() => chooseCategory(item)}
+												onClick={() => chooseCategory({ ...item, icon: Icon, color, background: `${color}22` })}
 												>
-													<span style={{ backgroundColor: item.background, color: item.color }}>
+													<span style={{ backgroundColor: `${color}22`, color }}>
 														<Icon size={21} />
 													</span>
 													{item.name}
 												</button>
 											)
 										})}
-									</div>
+									</div>}
 								</div>
 							)}
 
@@ -390,10 +505,14 @@ function UPIPay() {
 											autoFocus
 											id="paymentAmount"
 											type="number"
-											min="1"
+											min="0.01"
 											step="0.01"
 											value={amount}
-											onChange={(event) => setAmount(event.target.value)}
+											onChange={(event) => {
+											setAmount(event.target.value)
+											setPaymentIntent(null)
+											setIdempotencyKey('')
+										}}
 											placeholder="0"
 											readOnly={amountFromQr}
 											required
@@ -419,7 +538,7 @@ function UPIPay() {
 										<div className="upi-heading-icon"><Phone size={22} /></div>
 										<div>
 											<h2>Choose a receiver</h2>
-											<p>Scan a payment QR or enter the receiver's mobile number.</p>
+											<p>Scan a payment QR or enter the receiver's UPI details.</p>
 										</div>
 									</div>
 
@@ -450,29 +569,56 @@ function UPIPay() {
 
 									{cameraError && !cameraOpen && <p className="upi-error" role="alert">{cameraError}</p>}
 
-									<div className="upi-or-divider"><span>or enter a mobile number</span></div>
+									<div className="upi-or-divider"><span>or enter UPI details</span></div>
 
 									<form onSubmit={continueToReview}>
-										<label className="upi-label" htmlFor="receiverPhone">Mobile number</label>
+						{savedPayees.length > 0 && <label className="upi-label" htmlFor="savedPayee">Saved payee
+							<select className="upi-text-input" id="savedPayee" value={selectedPayeePublicId} onChange={(event) => {
+								const payee = savedPayees.find((item) => item.public_id === event.target.value)
+								setSelectedPayeePublicId(payee?.public_id || '')
+								if (payee) { setReceiverName(payee.name); setReceiverUpiId(payee.upi_id) }
+								setQrPayload(''); setQrNote(''); setAmountFromQr(false); setPaymentIntent(null); setIdempotencyKey('')
+							}}>
+								<option value="">Choose saved payee or enter details</option>
+								{savedPayees.map((payee) => <option key={payee.public_id} value={payee.public_id}>{payee.name} · {payee.upi_id}</option>)}
+							</select>
+							{savedPayeesError && <small>{savedPayeesError} You can still enter receiver details manually. <button type="button" onClick={() => { setSavedPayeesError(''); setOptionsReloadKey((current) => current + 1) }}>Retry</button></small>}
+						</label>}
+										<label className="upi-label" htmlFor="receiverUpiId">Receiver UPI ID</label>
 										<input
 											className="upi-text-input"
-											id="receiverPhone"
-											type="tel"
-											inputMode="numeric"
-											autoComplete="tel"
-											value={receiverPhone}
+											id="receiverUpiId"
+											type="text"
+											autoComplete="off"
+											value={receiverUpiId}
 											onChange={(event) => {
-												setReceiverPhone(event.target.value)
-												setReceiverUpiId('')
-												setReceiverName('')
+												setReceiverUpiId(event.target.value)
+								setSelectedPayeePublicId('')
 												setQrPayload('')
 												setQrNote('')
 												setAmountFromQr(false)
+												setPaymentIntent(null)
+												setIdempotencyKey('')
 											}}
-											placeholder="10-digit mobile number"
-											maxLength={14}
+											placeholder="name@bank"
+											maxLength={100}
 										/>
-										<p className="upi-camera-help">Numbers work only when a payment provider can securely look up the receiver.</p>
+										<label className="upi-label" htmlFor="receiverName">Receiver name</label>
+										<input
+											className="upi-text-input"
+											id="receiverName"
+											type="text"
+											value={receiverName}
+											onChange={(event) => {
+												setReceiverName(event.target.value)
+								setSelectedPayeePublicId('')
+												setPaymentIntent(null)
+												setIdempotencyKey('')
+											}}
+											maxLength={120}
+											placeholder="Name shown in the payment app"
+										/>
+										<p className="upi-camera-help">Verify the UPI ID and receiver name against the details shown in your payment app.</p>
 										{error && <p className="upi-error" role="alert">{error}</p>}
 										<div className="upi-actions">
 											<button className="upi-secondary-button" type="button" onClick={() => setStep('amount')}>
@@ -498,8 +644,8 @@ function UPIPay() {
 
 									<dl className="upi-review-list">
 										<div><dt>Category</dt><dd>{category.name}</dd></div>
-										<div><dt>Receiver</dt><dd>{receiverName || receiverPhone || receiverUpiId}</dd></div>
-										{receiverPhone && <div><dt>Mobile number</dt><dd>{receiverPhone}</dd></div>}
+										<div><dt>Receiver</dt><dd>{receiverName || receiverUpiId}</dd></div>
+										<div><dt>UPI ID</dt><dd>{receiverUpiId}</dd></div>
 										<div className="upi-review-total"><dt>Amount</dt><dd>₹{Number(amount).toLocaleString('en-IN')}</dd></div>
 									</dl>
 
@@ -509,29 +655,33 @@ function UPIPay() {
 											<span>QR payment details are saved for this page session.</span>
 										</div>
 									)}
-									{phonePaymentRequest && (
-										<div className="upi-phone-request">
-											<strong>Payment details prepared</strong>
-											<span>Mobile: {phonePaymentRequest.receiverPhone}</span>
-											<span>Amount: ₹{phonePaymentRequest.amount.toLocaleString('en-IN')}</span>
-											<p>A secure recipient lookup service is required before these details can be sent to a UPI app. No lookup service is configured in this project.</p>
-										</div>
-									)}
-									<p className="upi-demo-caption">The payment app handles authorization. This website cannot verify its response.</p>
+									{upiApps.length > 0 && <label className="upi-label" htmlFor="upiApp">Preferred UPI app (optional)
+										<select className="upi-text-input" id="upiApp" value={selectedUpiApp} disabled={Boolean(paymentIntent)} onChange={(event) => {
+											setSelectedUpiApp(event.target.value)
+											setPaymentIntent(null)
+											setIdempotencyKey('')
+										}}>
+											<option value="">Any UPI app</option>
+											{upiApps.map((app) => <option key={app.code} value={app.code}>{app.display_name}</option>)}
+										</select>
+									</label>}
+									<p className="upi-demo-caption">The backend prepares the payment intent. Opening a UPI app does not prove a transfer succeeded.</p>
+									{error && <p className="upi-error" role="alert">{error}</p>}
 									<div className="upi-actions">
-										<button className="upi-secondary-button" type="button" onClick={() => setStep('receiver')}>
+										<button className="upi-secondary-button" type="button" onClick={() => setStep('receiver')} disabled={Boolean(paymentIntent)}>
 											<ArrowLeft size={17} /> Back
 										</button>
-										{paymentLink ? (
-											<a className="upi-primary-button" href={paymentLink} onClick={() => setStep('handoff')}>
+										{!paymentIntent ? (
+											<button className="upi-primary-button" type="button" onClick={initiatePayment} disabled={isSubmittingPayment}>
+												{isSubmittingPayment ? 'Preparing…' : 'Prepare payment'} <ArrowRight size={17} />
+											</button>
+										) : (
+											<a className="upi-primary-button" href={paymentLink} onClick={markPaymentRedirected}>
 												Open UPI app <ArrowRight size={17} />
 											</a>
-										) : (
-											<button className="upi-primary-button" type="button" disabled>
-												UPI app lookup unavailable
-											</button>
 										)}
 									</div>
+									{paymentIntent && <p className="upi-camera-help">Reference {paymentIntent.payment.reference_code} · Status {paymentStatus?.status || paymentIntent.payment.status}</p>}
 								</div>
 							)}
 
@@ -541,35 +691,38 @@ function UPIPay() {
 									<h2>Return from your payment app</h2>
 									<p>Choose what happened after checking your payment app. Your selection is not bank-verified.</p>
 									<div className="upi-result-summary">
-										<span>{receiverName || receiverPhone || receiverUpiId}</span>
+										<span>{receiverName || receiverUpiId}</span>
 										<strong>₹{Number(amount).toLocaleString('en-IN')}</strong>
 									</div>
 									<div className="upi-actions upi-return-actions">
-										<button className="upi-secondary-button" type="button" onClick={() => setStep('cancelled')}>
+										<button className="upi-secondary-button" type="button" disabled={isSubmittingPayment} onClick={() => reportOutcome('not_completed')}>
 											Payment not completed
 										</button>
-										<button className="upi-primary-button" type="button" onClick={() => setStep('reported')}>
-											I completed payment
+										<button className="upi-primary-button" type="button" disabled={isSubmittingPayment} onClick={() => reportOutcome('completed')}>
+											{isSubmittingPayment ? 'Saving…' : 'I completed payment'}
 										</button>
 									</div>
-									<a className="upi-payment-link" href={paymentLink}>Open payment app again</a>
+									<a className="upi-payment-link" href={paymentLink} onClick={markPaymentRedirected}>Open payment app again</a>
 									<button className="upi-copy-button" type="button" onClick={copyPaymentLink}>
 										<Copy size={15} /> Copy payment link
 									</button>
 									{copyMessage && <p className="upi-demo-caption" role="status">{copyMessage}</p>}
+									{error && <p className="upi-error" role="alert">{error}</p>}
 								</div>
 							)}
 
 							{step === 'reported' && (
 								<div className="upi-result" role="status" aria-live="polite">
 									<div className="upi-success-icon"><CheckCircle2 size={34} /></div>
-									<h2>Completion reported</h2>
-									<p>You marked this payment as complete. Confirm it in your payment app or bank statement; this page cannot verify it.</p>
+										<h2>{paymentStatus?.status === 'successful' && paymentStatus?.confirmed_by === 'upi_callback' ? 'Payment verified' : 'Completion reported'}</h2>
+										<p>{paymentStatus?.status === 'successful' && paymentStatus?.confirmed_by === 'upi_callback' ? 'A verified provider callback confirmed this payment.' : 'Your report is recorded as pending independent verification. It is not a confirmed payment.'}</p>
 									<div className="upi-result-summary">
-										<span>{receiverName || receiverPhone || receiverUpiId}</span>
+										<span>{receiverName || receiverUpiId} · {paymentStatus?.status || 'unknown'}</span>
 										<strong>₹{Number(amount).toLocaleString('en-IN')}</strong>
 									</div>
-									<button className="upi-primary-button" type="button" onClick={resetPayment}>Done</button>
+										<button className="upi-secondary-button" type="button" onClick={refreshPaymentStatus} disabled={isSubmittingPayment}>{isSubmittingPayment ? 'Checking…' : 'Refresh payment status'}</button>
+										{error && <p className="upi-error" role="alert">{error}</p>}
+										<button className="upi-primary-button" type="button" onClick={resetPayment}>Done</button>
 								</div>
 							)}
 
@@ -577,8 +730,9 @@ function UPIPay() {
 								<div className="upi-result" role="status" aria-live="polite">
 									<div className="upi-heading-icon upi-warning-icon"><CircleAlert size={25} /></div>
 									<h2>Payment not confirmed</h2>
-									<p>No successful payment has been recorded here. Check your payment app before trying again.</p>
-									<button className="upi-primary-button" type="button" onClick={() => setStep('review')}>Back to review</button>
+										<p>Your report has been recorded as {paymentStatus?.status || 'not confirmed'}. A user report is not provider-verified.</p>
+										{error && <p className="upi-error" role="alert">{error}</p>}
+										<button className="upi-primary-button" type="button" onClick={resetPayment}>Done</button>
 								</div>
 							)}
 						</div>
