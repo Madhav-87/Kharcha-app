@@ -1,0 +1,11 @@
+# Netlify reads this file from the base directory ("client").
+# Paths below are relative to that base directory.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# Single-page app fallback so React Router routes resolve on refresh/deep links.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
