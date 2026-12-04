@@ -1,257 +1,238 @@
-import "./Dashboard.css"
+import { useEffect, useState } from 'react'
 import {
-    ArrowUpRight,
-    Utensils,
-    Bus,
-    Tv,
-    Home,
-    ShoppingBag,
-    Smartphone,
-    Train,
-    Bell,
-    Plus,
-    ArrowDownLeft,
-    Sparkles,
-    HelpCircle,
-} from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import Sidebar from './Sidebar';
+  ArrowUpRight,
+  Utensils,
+  Bus,
+  Tv,
+  Home,
+  ShoppingBag,
+  Smartphone,
+  Train,
+  Plus,
+  Sparkles,
+  HelpCircle,
+  GraduationCap,
+  Lightbulb,
+  HeartPulse,
+  MoreHorizontal,
+} from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import Sidebar from './Sidebar'
+import { apiRequest } from './api'
+import './Dashboard.css'
 
-// ==========================================
-// 1. DATA (Keep this outside to keep logic clean)
-// ==========================================
+const ICONS_BY_NAME = [
+  [['food', 'restaurant'], Utensils],
+  [['transport', 'travel', 'bus'], Bus],
+  [['education', 'study'], GraduationCap],
+  [['entertainment', 'movie', 'game'], Tv],
+  [['rent', 'home', 'hostel'], Home],
+  [['shopping'], ShoppingBag],
+  [['recharge', 'phone'], Smartphone],
+  [['train', 'rail'], Train],
+  [['bill'], Lightbulb],
+  [['health'], HeartPulse],
+]
 
-const categoryData = [
-    { id: 1, name: 'Food & cafés', amount: '2,410', icon: Utensils, progress: 80, color: '#4338ca' },
-    { id: 2, name: 'Transport', amount: '1,180', icon: Bus, progress: 40, color: '#818cf8' },
-    { id: 3, name: 'Subscriptions', amount: '640', icon: Tv, progress: 20, color: '#cbd5e1' },
-    { id: 4, name: 'Rent share', amount: '2,610', icon: Home, progress: 85, color: '#f97316' },
-];
+function formatRupees(paise) {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format((Number(paise) || 0) / 100)
+}
 
-const budgetData = [
-    { id: 1, name: 'Food', spent: '2,410', total: '3,000', progress: 80, color: '#4338ca' },
-    { id: 2, name: 'Fun & out', spent: '900', total: '1,000', progress: 90, color: '#f97316' },
-    { id: 3, name: 'Savings', spent: '2,000', total: '3,000', progress: 66, color: '#10b981' },
-];
+function categoryIcon(name) {
+  const normalized = String(name || '').toLowerCase()
+  return ICONS_BY_NAME.find(([terms]) => terms.some((term) => normalized.includes(term)))?.[1] || MoreHorizontal
+}
 
-const transactionData = [
-    { id: 1, title: 'Swiggy · lunch', time: 'Today, 1:12 PM · Paid', amount: '-₹240', isPositive: false, icon: ShoppingBag, iconColor: '#4f46e5', iconBg: '#e0e7ff' },
-    { id: 2, title: 'UPI · Utkarsh', time: 'Today, 9:40 AM · Received', amount: '+₹1,500', isPositive: true, icon: ArrowDownLeft, iconColor: '#059669', iconBg: '#d1fae5' },
-    { id: 3, title: 'Airtel · recharge', time: 'Yesterday · Paid', amount: '-₹299', isPositive: false, icon: Smartphone, iconColor: '#ea580c', iconBg: '#ffedd5' },
-    { id: 4, title: 'Metro · card top-up', time: '12 May · Paid', amount: '-₹150', isPositive: false, icon: Train, iconColor: '#475569', iconBg: '#f1f5f9' },
-];
+function formatDate(date) {
+  const parsed = new Date(`${date}T12:00:00`)
+  return Number.isNaN(parsed.getTime()) ? '' : new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(parsed)
+}
 
-const chartData = [
-    { day: 'M', height: '40%', active: false },
-    { day: 'T', height: '55%', active: false },
-    { day: 'W', height: '30%', active: false },
-    { day: 'T', height: '65%', active: false },
-    { day: 'F', height: '50%', active: false },
-    { day: 'S', height: '90%', active: true },
-    { day: 'S', height: '35%', active: false },
-];
+function formatExpenseDate(value) {
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? '' : new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(parsed)
+}
 
 const ProgressBar = ({ progress, color }) => (
-    <div className="progress-track" >
-        <div className="progress-fill" style={{ width: `${progress}%`, backgroundColor: color }} />
-    </div>
-);
+  <div className="progress-track">
+    <div className="progress-fill" style={{ width: `${Math.max(0, Math.min(progress, 100))}%`, backgroundColor: color }} />
+  </div>
+)
 
-
-// ==========================================
-// 4. MAIN DASHBOARD COMPONENT
-// ==========================================
 export default function Dashboard() {
-    const navigate = useNavigate();
-    let onboardingProfile = {};
+  const navigate = useNavigate()
+  const [dashboard, setDashboard] = useState(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [displayName] = useState(() => {
     try {
-        onboardingProfile = JSON.parse(localStorage.getItem('student_finance_onboarding') || '{}');
+      const savedUser = sessionStorage.getItem('kharcha_user') || localStorage.getItem('kharcha_user') || '{}'
+      const user = JSON.parse(savedUser)
+      return user.display_name || user.full_name || ''
     } catch {
-        onboardingProfile = {};
+      return ''
     }
-    const displayName = onboardingProfile.name || 'Rahul';
-    const initials = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || 'RS';
+  })
 
-    return (
-        <div className="app-container dashboard-page">
-            <Sidebar activePage="dashboard" />
+  useEffect(() => {
+    const controller = new AbortController()
+    apiRequest('/analytics/dashboard/?days=7', { signal: controller.signal })
+      .then((response) => setDashboard(response?.data || null))
+      .catch((loadError) => {
+        if (loadError.name !== 'AbortError') setError(loadError.message || "Couldn't load your dashboard.")
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false)
+      })
+    return () => controller.abort()
+  }, [])
 
-                {/* === MAIN CONTENT === */}
-                <main className="main-content">
-                    <div className="dashboard-max-width">
+  const summary = dashboard?.summary
+  const categories = dashboard?.category_breakdown || []
+  const budgets = dashboard?.category_budgets || []
+  const trend = dashboard?.daily_trend || []
+  const recentExpenses = dashboard?.recent_expenses || []
+  const monthlyBudget = dashboard?.monthly_budget
+  const maxDailySpend = Math.max(1, ...trend.map((day) => day.total_paise))
+  const initials = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('')
+  const overBudget = budgets.filter((budget) => Number(budget.pct_used) >= 100)
 
-                        {/* Header */}
-                        <header className="header">
-                            <div>
-                                <p className="header-date">Tuesday, 29 September</p>
-                                <h2 className="header-greeting">Hi, {displayName.split(/\s+/)[0]}</h2>
-                            </div>
+  return (
+    <div className="app-container dashboard-page">
+      <Sidebar activePage="dashboard" />
+      <main className="main-content">
+        <div className="dashboard-max-width">
+          <header className="header">
+            <div>
+              <p className="header-date">{dashboard?.date ? formatDate(dashboard.date) : 'Your spending overview'}</p>
+              <h2 className="header-greeting">Hi{displayName ? `, ${displayName.split(/\s+/)[0]}` : ''}</h2>
+            </div>
+            <div className="header-actions">
+              <div className="profile-circle" aria-label={displayName ? `Profile for ${displayName}` : 'Profile'}>{initials || 'K'}</div>
+            </div>
+          </header>
 
-                            <div className="header-actions">
-                                <div className="badge-upi">
-                                    <div className="dot-green" />
-                                    UPI linked
-                                </div>
-                                <button className="btn-icon">
-                                    <Bell size={18} />
-                                </button>
-                                <div className="profile-circle">{initials}</div>
-                            </div>
-                        </header>
+          {error && <div className="dashboard-api-error" role="alert"><span>{error}</span>{!dashboard && <button type="button" onClick={() => window.location.reload()}>Try again</button>}</div>}
+          {isLoading ? <p role="status">Loading your financial summary…</p> : dashboard && <>
+            <div className="grid-top">
+              <div className="balance-card">
+                <div className="balance-circle-1" />
+                <div className="balance-circle-2" />
+                <p className="balance-label">Spent this month</p>
+                <h1 className="balance-amount">{formatRupees(summary?.month_spent_paise)}</h1>
+                <div className="balance-pills">
+                  <div className="pill">Today {formatRupees(summary?.today_spent_paise)}</div>
+                  <div className="pill">{summary?.month_transaction_count || 0} paid transactions</div>
+                </div>
+              </div>
 
-                        {/* Top Row: Balance & Actions */}
-                        <div className="grid-top">
-                            <div className="balance-card">
-                                <div className="balance-circle-1" />
-                                <div className="balance-circle-2" />
+              <div className="card dashboard-quick-action" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                <p className="quick-action-label">Quick action</p>
+                <div>
+                  <button className="btn-primary" type="button" onClick={() => navigate('/upi-pay')}>
+                    <ArrowUpRight size={18} /> Pay with UPI
+                  </button>
+                  <button className="btn-secondary" type="button" onClick={() => navigate('/transactions')}>
+                    <Plus size={18} /> Add expense
+                  </button>
+                </div>
+              </div>
+            </div>
 
-                                <p className="balance-label">Total balance</p>
-                                <h1 className="balance-amount">₹18,420</h1>
-
-                                <div className="balance-pills">
-                                    <div className="pill">Savings ₹9,200</div>
-                                    <div className="pill">Spendable ₹9,220</div>
-                                </div>
-                            </div>
-
-                            <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                                <p className="quick-action-label">Quick action</p>
-                                <div>
-                                    <button className="btn-primary" type="button" onClick={() => navigate('/upi-pay')}>
-                                        <ArrowUpRight size={18} /> Pay with UPI
-                                    </button>
-                                    <button className="btn-secondary" type="button" onClick={() => navigate('/transactions')}>
-                                        <Plus size={18} /> Add expense
-                                    </button>
-                                </div>
-                            </div>
+            <div className="grid-middle">
+              <div className="card dashboard-chart-card" style={{ display: 'flex', flexDirection: 'column' }}>
+                <div className="chart-header">
+                  <div>
+                    <h3 className="card-title" style={{ marginBottom: 0 }}>Daily spending</h3>
+                    <p className="chart-subtitle">Last {trend.length} days · paid expenses</p>
+                  </div>
+                </div>
+                {trend.length ? <div className="chart-area">
+                  {trend.map((day) => {
+                    const height = day.total_paise === 0 ? '0%' : `${Math.max(4, (day.total_paise / maxDailySpend) * 100)}%`
+                    const dayLabel = new Intl.DateTimeFormat('en-IN', { weekday: 'short' }).format(new Date(`${day.day}T12:00:00`))
+                    return (
+                      <div
+                        key={day.day}
+                        className="bar-group"
+                        tabIndex={0}
+                        aria-label={`${day.day}: ${formatRupees(day.total_paise)} (${day.txn_count} paid transactions)`}
+                      >
+                        <div className="bar-tooltip" role="tooltip">
+                          <strong>{formatRupees(day.total_paise)}</strong>
+                          <span>{day.day} · {day.txn_count} {day.txn_count === 1 ? 'txn' : 'txns'}</span>
                         </div>
+                        <div className="bar-track"><div className={`bar-fill ${day.total_paise > 0 ? 'active' : ''}`} style={{ height }} /></div>
+                        <span className="bar-label">{dayLabel}</span>
+                      </div>
+                    )
+                  })}
+                </div> : <p role="status">No daily trend data available.</p>}
+              </div>
 
-                        {/* Middle Row: Charts & Categories */}
-                        <div className="grid-middle">
-
-                            {/* Spending Chart */}
-                            <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-                                <div className="chart-header">
-                                    <div>
-                                        <h3 className="card-title" style={{ marginBottom: 0 }}>Spending this month</h3>
-                                        <p className="chart-subtitle">₹6,840 spent · September</p>
-                                    </div>
-                                    <div className="badge-green">-12% vs Aug</div>
-                                </div>
-
-                                <div className="chart-area">
-                                    {chartData.map((bar, index) => (
-                                        <div key={index} className="bar-group">
-                                            <div className="bar-track">
-                                                <div
-                                                    className={`bar-fill ${bar.active ? 'active' : ''}`}
-                                                    style={{ height: bar.height }}
-                                                />
-                                            </div>
-                                            <span className={`bar-label ${bar.active ? 'active' : ''}`}>
-                                                {bar.day}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* By Category */}
-                            <div className="card">
-                                <h3 className="card-title">By category</h3>
-                                <div>
-                                    {categoryData.map((item) => (
-                                        <div key={item.id} className="list-item">
-                                            <div className="list-header">
-                                                <div className="list-name">
-                                                    <item.icon size={16} className="list-icon" />
-                                                    {item.name}
-                                                </div>
-                                                <span className="list-amount">₹{item.amount}</span>
-                                            </div>
-                                            <ProgressBar progress={item.progress} color={item.color} />
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Bottom Row: Budgets & Transactions */}
-                        <div className="grid-bottom">
-
-                            {/* Budget Progress */}
-                            <div className="card">
-                                <div className="tx-header">
-                                    <h3 className="card-title" style={{ marginBottom: 0 }}>Budget progress</h3>
-                                    <span style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 500 }}>September</span>
-                                </div>
-                                <div>
-                                    {budgetData.map((budget) => (
-                                        <div key={budget.id} className="list-item">
-                                            <div className="list-header">
-                                                <span className="list-name">{budget.name}</span>
-                                                <span className="list-amount">
-                                                    ₹{budget.spent} <span className="list-amount-muted">/ ₹{budget.total}</span>
-                                                </span>
-                                            </div>
-                                            <ProgressBar progress={budget.progress} color={budget.color} />
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Recent Transactions */}
-                            <div className="card">
-                                <div className="tx-header">
-                                    <h3 className="card-title" style={{ marginBottom: 0 }}>Recent transactions</h3>
-                                    <button className="btn-text" type="button" onClick={() => navigate('/transactions')}>
-                                        View all <ArrowUpRight size={16} />
-                                    </button>
-                                </div>
-
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                    {transactionData.map((tx) => (
-                                        <div key={tx.id} className="tx-item">
-                                            <div className="tx-left">
-                                                <div className="tx-icon-box" style={{ backgroundColor: tx.iconBg, color: tx.iconColor }}>
-                                                    <tx.icon size={18} />
-                                                </div>
-                                                <div>
-                                                    <p className="tx-title">{tx.title}</p>
-                                                    <p className="tx-time">{tx.time}</p>
-                                                </div>
-                                            </div>
-                                            <span className={`tx-amount ${tx.isPositive ? 'positive' : ''}`}>
-                                                {tx.amount}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Bottom Alerts */}
-                        <div className="grid-alerts">
-                            <div className="alert-box alert-blue">
-                                <div className="alert-icon-box"><Sparkles size={16} /></div>
-                                <div>
-                                    <h4 className="alert-title">Your money, at a glance</h4>
-                                    <p className="alert-text">You're on track to keep ₹3,550 for the month. Transport is trending up slightly.</p>
-                                </div>
-                            </div>
-
-                            <div className="alert-box alert-orange">
-                                <div className="alert-icon-box"><HelpCircle size={16} /></div>
-                                <div>
-                                    <h4 className="alert-title">Food budget is 80% used</h4>
-                                    <p className="alert-text">You have ₹590 left in this category for September.</p>
-                                </div>
-                            </div>
-                        </div>
-
+              <div className="card">
+                <h3 className="card-title">By category</h3>
+                {categories.length ? categories.map((item) => {
+                  const Icon = categoryIcon(item.category_name)
+                  return <div key={item.category_public_id} className="list-item">
+                    <div className="list-header">
+                      <div className="list-name"><Icon size={16} className="list-icon" />{item.category_name}</div>
+                      <span className="list-amount">{formatRupees(item.total_paise)}</span>
                     </div>
-                </main>
+                    <ProgressBar progress={item.share_percent} color={item.color} />
+                    <small>{item.share_percent}% of monthly spend · {item.transaction_count} transactions</small>
+                  </div>
+                }) : <p role="status">No paid expenses in this month yet.</p>}
+              </div>
+            </div>
+
+            <div className="grid-bottom">
+              <div className="card">
+                <div className="tx-header">
+                  <h3 className="card-title" style={{ marginBottom: 0 }}>Budget progress</h3>
+                  <button className="btn-text" type="button" onClick={() => navigate('/budget')}>Manage <ArrowUpRight size={16} /></button>
+                </div>
+                {monthlyBudget ? <div className="list-item">
+                  <div className="list-header"><span className="list-name">Monthly budget</span><span className="list-amount">{formatRupees(monthlyBudget.spent_paise)} / {formatRupees(monthlyBudget.limit_paise)}</span></div>
+                  <ProgressBar progress={monthlyBudget.pct_used} color="#4338ca" />
+                  <small>{formatRupees(monthlyBudget.remaining_paise)} remaining</small>
+                </div> : <p role="status">No monthly budget is set.</p>}
+                {budgets.slice(0, 3).map((budget) => <div key={budget.category_public_id} className="list-item">
+                  <div className="list-header"><span className="list-name">{budget.category_name}</span><span className="list-amount">{formatRupees(budget.spent_paise)} / {formatRupees(budget.limit_paise)}</span></div>
+                  <ProgressBar progress={budget.pct_used} color={budget.color} />
+                </div>)}
+              </div>
+
+              <div className="card">
+                <div className="tx-header">
+                  <h3 className="card-title" style={{ marginBottom: 0 }}>Recent expenses</h3>
+                  <button className="btn-text" type="button" onClick={() => navigate('/transactions')}>View all <ArrowUpRight size={16} /></button>
+                </div>
+                {recentExpenses.length ? <div className="dashboard-recent-list">
+                  {recentExpenses.map((expense) => {
+                    const Icon = categoryIcon(expense.category_name)
+                    return <div key={expense.public_id} className="tx-item">
+                      <div className="tx-left">
+                        <div className="tx-icon-box" style={{ backgroundColor: `${expense.category_color}22`, color: expense.category_color }}><Icon size={18} /></div>
+                        <div><p className="tx-title">{expense.title}</p><p className="tx-time">{expense.category_name} · {formatExpenseDate(expense.expense_at)}</p></div>
+                      </div>
+                      <span className="tx-amount">{expense.status === 'paid' ? '−' : `${expense.status} · `}{formatRupees(expense.amount_paise)}</span>
+                    </div>
+                  })}
+                </div> : <p role="status">No expenses recorded yet.</p>}
+              </div>
+            </div>
+
+            {overBudget.length > 0 && <div className="grid-alerts">
+              <div className="alert-box alert-orange">
+                <div className="alert-icon-box"><HelpCircle size={16} /></div>
+                <div><h4 className="alert-title">Category budget exceeded</h4><p className="alert-text">{overBudget.map((budget) => budget.category_name).join(', ')} {overBudget.length === 1 ? 'is' : 'are'} at or over the configured limit.</p></div>
+              </div>
+            </div>}
+            <div className="dashboard-data-note"><Sparkles size={16} /> Totals reflect paid, non-deleted expenses reported by the backend.</div>
+          </>}
         </div>
-    );
+      </main>
+    </div>
+  )
 }

@@ -52,6 +52,88 @@
   background: #2d1fb6;
 }
 
+.budget-header-actions,
+.budget-form-actions,
+.budget-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.budget-form-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}
+
+.budget-form-actions button:not(.save-budget-btn),
+.budget-item-actions button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid #dbe4f0;
+  border-radius: 9px;
+  background: #fff;
+  color: #475569;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.budget-item-actions button {
+  display: grid;
+  width: 34px;
+  min-height: 34px;
+  place-items: center;
+  padding: 0;
+}
+
+.budget-form-actions button:disabled,
+.budget-item-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.budget-api-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.budget-api-error button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.budget-api-success {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.budget-api-success button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .budget-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(220px, 1fr));
@@ -74,7 +156,8 @@
   font-weight: 600;
 }
 
-.input-group input {
+.input-group input,
+.input-group select {
   width: 100%;
   border: 1px solid #dbe4f0;
   border-radius: 12px;
@@ -283,5 +366,55 @@
   .budget-header {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .budget-header-actions {
+    flex-wrap: wrap;
+  }
+
+  .budget-item-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .budget-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .budget-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .section-title {
+    font-size: 28px;
+  }
+
+  .budget-header-actions {
+    width: 100%;
+  }
+
+  .add-budget-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .budget-form,
+  .budget-list-card,
+  .budget-tips-card,
+  .summary-card {
+    padding: 16px;
+  }
+
+  .budget-form-actions {
+    flex-wrap: wrap;
+    justify-content: stretch;
+  }
+
+  .budget-form-actions button {
+    flex: 1 1 120px;
   }
 }

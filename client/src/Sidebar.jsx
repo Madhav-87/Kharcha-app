@@ -5,8 +5,16 @@ import {
   PieChart,
   ReceiptText,
   Shapes,
+  LogOut,
+  Users,
+  Bell,
+  Settings,
+  LifeBuoy,
+  Shield,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { logout } from "./api";
+import { appNotify } from "./appDialogBus";
 import "./Dashboard.css";
 import "./Sidebar.css";
 
@@ -15,20 +23,36 @@ const navigationItems = [
   { label: "Transactions", icon: ReceiptText, path: "/transactions", page: "transactions" },
   { label: "Budgets", icon: PieChart, path: "/budget", page: "budgets" },
   { label: "UPI Pay", icon: ArrowUpRight, path: "/upi-pay", page: "pay" },
+  { label: "Saved payees", icon: Users, path: "/payees", page: "payees" },
+  { label: "Notifications", icon: Bell, path: "/notifications", page: "notifications" },
   { label: "Insights", icon: BarChart2, path: "/insights", page: "insights" },
   { label: "Categories", icon: Shapes, path: "/category", page: "categories" },
+  { label: "Account settings", icon: Settings, path: "/settings", page: "settings" },
+  { label: "Support", icon: LifeBuoy, path: "/support", page: "support" },
+  { label: "Privacy & data", icon: Shield, path: "/privacy-center", page: "privacy" },
 ];
 
 function Sidebar({ activePage }) {
   const navigate = useNavigate();
 
+  async function handleLogout() {
+    const result = await logout();
+    if (result.error) {
+      appNotify("You were signed out on this device, but the server could not confirm session revocation.", {
+        title: "Signed out locally",
+        tone: "warning",
+      });
+    }
+    navigate("/", { replace: true });
+  }
+
   return (
     <aside className="sidebar">
       <div>
         <div className="sidebar-logo">
-          <div className="logo-circle">P</div>
+          <div className="logo-circle">K</div>
           <div>
-            <h1>Paisa</h1>
+            <h1>Kharcha</h1>
             <p>Student finance</p>
           </div>
         </div>
@@ -40,6 +64,7 @@ function Sidebar({ activePage }) {
             return (
               <button
                 key={page}
+                type="button"
                 className={`nav-item ${isActive ? "active" : ""}`}
                 onClick={() => navigate(path)}
                 aria-current={isActive ? "page" : undefined}
@@ -52,14 +77,10 @@ function Sidebar({ activePage }) {
         </nav>
       </div>
 
-      <div className="monthly-goal">
-        <p className="goal-title">Monthly Goal</p>
-        <h3 className="goal-amount">Save ₹3,000</h3>
-        <div className="goal-track">
-          <div className="goal-fill" />
-        </div>
-        <p className="goal-desc">₹2,000 of ₹3,000 saved</p>
-      </div>
+      <button className="sidebar-signout" type="button" onClick={handleLogout}>
+        <LogOut size={18} />
+        <span>Sign out</span>
+      </button>
     </aside>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -9,7 +9,6 @@ import {
   Clapperboard,
   HeartPulse,
   Home,
-  IndianRupee,
   Lightbulb,
   MoreHorizontal,
   ShoppingBag,
@@ -17,68 +16,51 @@ import {
   Utensils,
 } from "lucide-react";
 import "./Onboarding.css";
+import { apiRequest } from "./api";
 
 // Each number represents one screen in the onboarding flow.
 const PROFILE_STEP = 0;
-const UPI_STEP = 1;
-const CATEGORIES_STEP = 2;
-const COMPLETE_STEP = 3;
-const TOTAL_STEPS = 4;
-
-const UPI_ID_PATTERN = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
-const DEFAULT_CATEGORIES = ["Food", "Transport", "Education"];
-
-// These are the same default categories used by the app.
-const CATEGORIES = [
-  { id: "Food", Icon: Utensils },
-  { id: "Transport", Icon: Bus },
-  { id: "Education", Icon: BookOpen },
-  { id: "Shopping", Icon: ShoppingBag },
-  { id: "Entertainment", Icon: Clapperboard },
-  { id: "Bills", Icon: Lightbulb },
-  { id: "Hostel/Rent", label: "Hostel / Rent", Icon: Home },
-  { id: "Healthcare", Icon: HeartPulse },
-  { id: "Recharge", Icon: Smartphone },
-  { id: "Other", Icon: MoreHorizontal },
+const CATEGORIES_STEP = 1;
+const COMPLETE_STEP = 2;
+const TOTAL_STEPS = 3;
+const ICON_BY_CATEGORY_NAME = [
+  [["food", "meal", "restaurant"], Utensils],
+  [["transport", "travel", "bus"], Bus],
+  [["education", "study", "book"], BookOpen],
+  [["shopping", "shop"], ShoppingBag],
+  [["entertainment", "movie", "game"], Clapperboard],
+  [["bill", "utility"], Lightbulb],
+  [["rent", "home", "hostel"], Home],
+  [["health", "medical"], HeartPulse],
+  [["recharge", "phone"], Smartphone],
 ];
-
-// Safely read a saved object from browser storage.
-function readSavedProfile() {
-  try {
-    return JSON.parse(localStorage.getItem("student_finance_onboarding") || "{}");
-  } catch {
-    return {};
-  }
-}
 
 function readSignupUser() {
   try {
-    return JSON.parse(sessionStorage.getItem("student_finance_user") || "{}");
+    return JSON.parse(
+      sessionStorage.getItem("kharcha_user") ||
+      localStorage.getItem("kharcha_user") ||
+      "{}",
+    );
   } catch {
     return {};
   }
 }
 
-function getStartingCategories() {
-  const savedCategories = readSavedProfile().categories;
-
-  if (!Array.isArray(savedCategories)) {
-    return DEFAULT_CATEGORIES;
+function cacheDisplayName(displayName) {
+  try {
+    const storage = sessionStorage.getItem("kharcha_user") ? sessionStorage : localStorage;
+    const user = JSON.parse(storage.getItem("kharcha_user") || "{}");
+    storage.setItem("kharcha_user", JSON.stringify({ ...user, display_name: displayName }));
+  } catch {
+    // The backend profile remains authoritative if the local user cache is unreadable.
   }
+}
 
-  // Match saved names to the current category list, ignoring capitalization.
-  const validCategories = [];
-  for (const savedName of savedCategories) {
-    const matchingCategory = CATEGORIES.find(
-      (category) => category.id.toLowerCase() === String(savedName).toLowerCase(),
-    );
-
-    if (matchingCategory) {
-      validCategories.push(matchingCategory.id);
-    }
-  }
-
-  return validCategories.length > 0 ? validCategories : DEFAULT_CATEGORIES;
+function iconForCategory(category) {
+  const text = `${category.name} ${category.effective_icon || category.icon || ""}`.toLowerCase();
+  return ICON_BY_CATEGORY_NAME.find(([terms]) => terms.some((term) => text.includes(term)))?.[1]
+    || MoreHorizontal;
 }
 
 function BirdCompanion({ step }) {
@@ -106,13 +88,6 @@ function BirdCompanion({ step }) {
           <small>Nice to meet you.</small>
         </div>
       )}
-      {step === UPI_STEP && (
-        <div className="bird-note payment-note">
-          <span className="payment-note-icon"><IndianRupee size={15} /></span>
-          <span>UPI details</span>
-          <Check size={13} className="payment-note-check" />
-        </div>
-      )}
       {step === CATEGORIES_STEP && (
         <div className="bird-category-notes">
           <span><Utensils size={13} /></span>
@@ -135,22 +110,45 @@ function BirdCompanion({ step }) {
 function Onboarding() {
   const navigate = useNavigate();
 
-  // Each answer has its own state variable, which makes it easy to follow.
-  const [name, setName] = useState(() => {
-    const signupUser = readSignupUser();
-    const savedProfile = readSavedProfile();
-    return signupUser.name || savedProfile.name || "";
-  });
-  const [upiId, setUpiId] = useState(() => readSavedProfile().upiId || "");
-  const [categories, setCategories] = useState(getStartingCategories);
-
+  const [name, setName] = useState("");
+  const [availableCategories, setAvailableCategories] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [step, setStep] = useState(PROFILE_STEP);
   const [nameError, setNameError] = useState("");
   const [categoryError, setCategoryError] = useState("");
-  const [upiTouched, setUpiTouched] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [apiError, setApiError] = useState("");
 
-  const isUpiValid = UPI_ID_PATTERN.test(upiId.trim());
-  const showUpiError = upiTouched && !isUpiValid;
+  useEffect(() => {
+    const controller = new AbortController();
+
+    Promise.all([
+      apiRequest("/onboarding/", { signal: controller.signal }),
+      apiRequest("/categories/?include_hidden=false", { signal: controller.signal }),
+    ])
+      .then(([onboardingResponse, categoryResponse]) => {
+        const onboarding = onboardingResponse?.data || {};
+        const categoriesResponse = Array.isArray(categoryResponse?.data) ? categoryResponse.data : [];
+        const signupUser = readSignupUser();
+        const completedStep = Number(onboarding.onboarding_step || 1);
+
+        setName(onboarding.display_name || signupUser.full_name || signupUser.name || "");
+        setAvailableCategories(categoriesResponse);
+        setCategories(Array.isArray(onboarding.category_public_ids) ? onboarding.category_public_ids : []);
+        setStep(completedStep >= 4 ? COMPLETE_STEP : completedStep <= 1 ? PROFILE_STEP : CATEGORIES_STEP);
+
+        if (completedStep >= 4) navigate("/dashboard", { replace: true });
+      })
+      .catch((error) => {
+        if (error.name !== "AbortError") setApiError(error.message || "Couldn't load onboarding data.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [navigate]);
 
   function toggleCategory(categoryId) {
     const alreadySelected = categories.includes(categoryId);
@@ -164,57 +162,79 @@ function Onboarding() {
     setCategoryError("");
   }
 
-  function handleContinue() {
+  async function handleContinue() {
+    if (isSaving) return;
+    setIsSaving(true);
+    setApiError("");
+
     if (step === PROFILE_STEP) {
       if (!name.trim()) {
         setNameError("Enter your name to continue.");
         document.getElementById("onboarding-name")?.focus();
+        setIsSaving(false);
         return;
       }
 
       setNameError("");
-      setStep(UPI_STEP);
-      return;
-    }
-
-    if (step === UPI_STEP) {
-      setUpiTouched(true);
-
-      if (!isUpiValid) {
-        document.getElementById("onboarding-upi")?.focus();
-        return;
+      try {
+        await apiRequest("/onboarding/", {
+          method: "PATCH",
+          body: JSON.stringify({ display_name: name.trim(), onboarding_step: CATEGORIES_STEP + 1 }),
+        });
+        cacheDisplayName(name.trim());
+        setStep(CATEGORIES_STEP);
+      } catch (error) {
+        setApiError(error.message || "Couldn't save your profile.");
+      } finally {
+        setIsSaving(false);
       }
-
-      setStep(CATEGORIES_STEP);
       return;
     }
 
     if (step === CATEGORIES_STEP) {
       if (categories.length === 0) {
         setCategoryError("Choose at least one category.");
+        setIsSaving(false);
         return;
       }
 
       setCategoryError("");
-      setStep(COMPLETE_STEP);
+      try {
+        await apiRequest("/onboarding/", {
+          method: "PATCH",
+          body: JSON.stringify({
+            display_name: name.trim(),
+            category_public_ids: categories,
+            onboarding_step: TOTAL_STEPS,
+          }),
+        });
+        setStep(COMPLETE_STEP);
+      } catch (error) {
+        setApiError(error.message || "Couldn't save your onboarding choices.");
+      } finally {
+        setIsSaving(false);
+      }
     }
   }
 
   function handleBack() {
-    setStep(step - 1);
+    const previousStep = step - 1;
+    setStep(previousStep);
+    setApiError("");
   }
 
-  function finishOnboarding() {
-    const profile = {
-      name: name.trim(),
-      upiId: upiId.trim(),
-      categories,
-      completed: true,
-      completedAt: new Date().toISOString(),
-    };
-
-    localStorage.setItem("student_finance_onboarding", JSON.stringify(profile));
-    navigate("/dashboard", { replace: true });
+  async function finishOnboarding() {
+    if (isSaving) return;
+    setIsSaving(true);
+    setApiError("");
+    try {
+      await apiRequest("/onboarding/complete/", { method: "POST" });
+      navigate("/dashboard", { replace: true });
+    } catch (error) {
+      setApiError(error.message || "Couldn't complete onboarding.");
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   function renderQuestion() {
@@ -246,44 +266,6 @@ function Onboarding() {
       );
     }
 
-    if (step === UPI_STEP) {
-      return (
-        <>
-          <span className="question-eyebrow">PAYMENT DETAILS</span>
-          <h1>What's your UPI ID?</h1>
-          <p className="question-description">Add your UPI ID so Kharcha can make your payment experience easier.</p>
-
-          <div className="onboarding-field">
-            <label htmlFor="onboarding-upi">UPI ID</label>
-            <input
-              id="onboarding-upi"
-              type="text"
-              autoComplete="off"
-              spellCheck="false"
-              placeholder="example@upi"
-              value={upiId}
-              onChange={(event) => {
-                setUpiId(event.target.value);
-                setUpiTouched(true);
-              }}
-              onBlur={() => setUpiTouched(true)}
-              aria-invalid={showUpiError}
-              aria-describedby={showUpiError ? "upi-error" : upiTouched && isUpiValid ? "upi-valid" : "upi-hint"}
-            />
-            {showUpiError ? (
-              <p className="onboarding-error" id="upi-error" role="alert">Enter a valid UPI ID.</p>
-            ) : upiTouched && isUpiValid ? (
-              <p className="onboarding-valid" id="upi-valid"><Check size={14} /> Looks good</p>
-            ) : (
-              <p className="onboarding-helper" id="upi-hint">You can update this later from your payment settings.</p>
-            )}
-          </div>
-
-          <p className="upi-privacy-note">Kharcha will never ask for your UPI PIN or OTP.</p>
-        </>
-      );
-    }
-
     if (step === CATEGORIES_STEP) {
       return (
         <>
@@ -292,20 +274,21 @@ function Onboarding() {
           <p className="question-description">Choose the categories you use most. You can always change them later.</p>
 
           <div className="onboarding-category-grid" aria-label="Spending categories">
-            {CATEGORIES.map((category) => {
-              const CategoryIcon = category.Icon;
-              const isSelected = categories.includes(category.id);
+            {availableCategories.length === 0 && <p role="status">No categories are currently available.</p>}
+            {availableCategories.map((category) => {
+              const CategoryIcon = iconForCategory(category);
+              const isSelected = categories.includes(category.public_id);
 
               return (
                 <button
                   type="button"
                   className={`onboarding-category ${isSelected ? "selected" : ""}`}
-                  key={category.id}
+                  key={category.public_id}
                   aria-pressed={isSelected}
-                  onClick={() => toggleCategory(category.id)}
+                  onClick={() => toggleCategory(category.public_id)}
                 >
                   <CategoryIcon size={17} strokeWidth={1.8} />
-                  <span>{category.label || category.id}</span>
+                  <span>{category.name}</span>
                   <span className="category-selected-check">{isSelected && <Check size={12} />}</span>
                 </button>
               );
@@ -367,27 +350,41 @@ function Onboarding() {
               </div>
             </div>
 
-            <div className="onboarding-question" key={step}>
-              {renderQuestion()}
-            </div>
+            {isLoading ? (
+              <p role="status">Loading your saved setup…</p>
+            ) : apiError && !availableCategories.length ? (
+              <div role="alert" className="onboarding-error-state">
+                <p>{apiError}</p>
+                <button type="button" className="onboarding-continue" onClick={() => window.location.reload()}>
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <>
+                {apiError && <p className="onboarding-error" role="alert">{apiError}</p>}
+                <div className="onboarding-question" key={step}>
+                  {renderQuestion()}
+                </div>
 
-            <div className="onboarding-actions">
-              {step > PROFILE_STEP && step < COMPLETE_STEP && (
-                <button type="button" className="onboarding-back" onClick={handleBack}>
-                  <ArrowLeft size={16} /> Back
-                </button>
-              )}
+                <div className="onboarding-actions">
+                  {step > PROFILE_STEP && step < COMPLETE_STEP && (
+                    <button type="button" className="onboarding-back" onClick={handleBack} disabled={isSaving}>
+                      <ArrowLeft size={16} /> Back
+                    </button>
+                  )}
 
-              {step < COMPLETE_STEP ? (
-                <button type="button" className="onboarding-continue" onClick={handleContinue}>
-                  Continue <ArrowRight size={16} />
-                </button>
-              ) : (
-                <button type="button" className="onboarding-continue" onClick={finishOnboarding}>
-                  Go to Dashboard <ArrowRight size={16} />
-                </button>
-              )}
-            </div>
+                  {step < COMPLETE_STEP ? (
+                    <button type="button" className="onboarding-continue" onClick={handleContinue} disabled={isSaving}>
+                      {isSaving ? "Saving…" : <>Continue <ArrowRight size={16} /></>}
+                    </button>
+                  ) : (
+                    <button type="button" className="onboarding-continue" onClick={finishOnboarding} disabled={isSaving}>
+                      {isSaving ? "Saving…" : <>Go to Dashboard <ArrowRight size={16} /></>}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </section>
 

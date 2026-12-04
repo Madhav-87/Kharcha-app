@@ -184,12 +184,51 @@
 }
 
 .trend-column {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   height: 100%;
+  outline: none;
+}
+
+.trend-tooltip {
+  position: absolute;
+  bottom: calc(100% - 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: #0f172a;
+  color: #ffffff;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.2);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.trend-tooltip strong {
+  font-weight: 700;
+}
+
+.trend-tooltip span {
+  color: #cbd5e1;
+  font-size: 11px;
+}
+
+.trend-column:hover .trend-tooltip,
+.trend-column:focus-visible .trend-tooltip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 .trend-bar-wrap {
@@ -324,4 +363,73 @@
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .insight-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .insight-grid,
+  .insight-bottom {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .filter-group {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .filter-button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .trend-chart {
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+
+  .trend-column {
+    min-width: 36px;
+  }
+}
+
+@media (max-width: 480px) {
+  .section-title {
+    font-size: 28px;
+  }
+
+  .panel-card,
+  .summary-card {
+    padding: 16px;
+  }
+
+  .pie-chart {
+    width: 150px;
+    height: 150px;
+  }
+}
+.insight-api-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.insight-api-error button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }

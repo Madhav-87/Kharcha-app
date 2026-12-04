@@ -2,14 +2,16 @@ import { useState } from "react";
 import "./Login.css";   // shared tokens, layout, fields, buttons
 import "./Signup.css";  // signup-only additions
 import { useNavigate } from "react-router-dom";
+import { apiRequest, saveSession } from "./api";
+import GoogleSignInButton from "./GoogleSignInButton";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_RE = /^[6-9]\d{9}$/;
 
 const STEPS = [
   { title: "Create your account", text: "Takes about a minute." },
-  { title: "Link your UPI ID", text: "Pay and track from one place." },
-  { title: "Set a monthly budget", text: "See what's left as you spend." },
+  { title: "Choose categories", text: "Organize spending your way." },
+  { title: "Set a monthly budget", text: "Compare spending with a budget you choose." },
 ];
 
 const STRENGTH_LABELS = ["Too short", "Weak", "Fair", "Good", "Strong"];
@@ -24,7 +26,7 @@ function getStrength(pw) {
   return score;
 }
 
-function validate({ name, email, mobile, password, terms }) {
+function validate({ name, email, mobile, password, confirmPassword, terms }) {
   const errors = {};
 
   if (name.trim().length < 2) errors.name = "Enter your full name.";
@@ -36,9 +38,12 @@ function validate({ name, email, mobile, password, terms }) {
   else if (!MOBILE_RE.test(mobile)) errors.mobile = "Enter a valid 10-digit mobile number.";
 
   if (!password) errors.password = "Create a password.";
-  else if (password.length < 8) errors.password = "Password must be at least 8 characters.";
+  else if (password.length < 10) errors.password = "Password must be at least 10 characters.";
   else if (!/[a-z]/i.test(password) || !/\d/.test(password))
     errors.password = "Include at least one letter and one number.";
+
+  if (!confirmPassword) errors.confirmPassword = "Confirm your password.";
+  else if (confirmPassword !== password) errors.confirmPassword = "Passwords do not match.";
 
   if (!terms) errors.terms = "Accept the terms to create your account.";
 
@@ -60,17 +65,6 @@ function EyeIcon({ off }) {
   );
 }
 
-function GoogleIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-      <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.9 2.4 30.4 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z" />
-      <path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.5-4.1 7-10.2 7-17.6z" />
-      <path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.8-4.7l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.9-6.1z" />
-      <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z" />
-    </svg>
-  );
-}
-
 function Signup() {
     function onNavigateToLogin(){
         navigate("/")
@@ -81,6 +75,7 @@ function Signup() {
     email: "",
     mobile: "",
     password: "",
+    confirmPassword: "",
     terms: false,
   });
   const [showPassword, setShowPassword] = useState(false);
@@ -112,7 +107,7 @@ function Signup() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setTouched({ name: true, email: true, mobile: true, password: true, terms: true });
+    setTouched({ name: true, email: true, mobile: true, password: true, confirmPassword: true, terms: true });
 
     const firstInvalid = Object.keys(errors)[0];
     if (firstInvalid) {
@@ -123,12 +118,20 @@ function Signup() {
     setSubmitting(true);
     setFormError("");
     try {
-      // TODO: replace with your real signup request
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      sessionStorage.setItem("student_finance_user", JSON.stringify({ name: formData.name.trim() }));
+      const response = await apiRequest('/auth/register/', {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: formData.name.trim(),
+          email: formData.email.trim(),
+          phone: formData.mobile ? `+91${formData.mobile}` : '',
+          password: formData.password,
+          confirm_password: formData.confirmPassword,
+        }),
+      });
+      saveSession(response?.data);
       navigate("/onboarding");
-    } catch {
-      setFormError("We couldn't create your account. Try again in a moment.");
+    } catch (error) {
+      setFormError(error.message || "We couldn't create your account. Try again in a moment.");
     } finally {
       setSubmitting(false);
     }
@@ -138,16 +141,16 @@ function Signup() {
     <main className="login-page">
       <div className="login-container">
         {/* ============ LEFT: ONBOARDING STEPS ============ */}
-        <aside className="login-info" aria-label="Getting started with StudentPay">
+        <aside className="login-info" aria-label="Getting started with Kharcha">
           <div className="brand">
             <span className="brand-icon" aria-hidden="true">₹</span>
-            <span>StudentPay</span>
+            <span>Kharcha</span>
           </div>
 
           <div className="info-content">
             <h1>Set up in under a minute.</h1>
             <p>
-              Create an account, link your UPI ID and start tracking every rupee you spend.
+              Create an account, choose categories and start tracking your expenses.
             </p>
           </div>
 
@@ -168,7 +171,7 @@ function Signup() {
         <section className="login-form-section signup-form-section">
           <div className="mobile-brand">
             <span className="brand-icon" aria-hidden="true">₹</span>
-            <span>StudentPay</span>
+            <span>Kharcha</span>
           </div>
 
           <header className="form-header">
@@ -259,9 +262,9 @@ function Signup() {
                   value={formData.password}
                   onChange={handleChange}
                   onBlur={handleBlur}
-                  placeholder="At least 8 characters"
+                  placeholder="At least 10 characters"
                   aria-invalid={Boolean(showError("password"))}
-                  aria-describedby="password-hint"
+                  aria-describedby={showError("password") ? "password-error" : "password-hint"}
                 />
                 <button
                   type="button"
@@ -280,10 +283,29 @@ function Signup() {
               <p className="hint" id="password-hint">
                 {formData.password
                   ? `Password strength: ${STRENGTH_LABELS[strength]}`
-                  : "Use 8+ characters with letters and numbers."}
+                  : "Use 10+ characters with letters and numbers."}
               </p>
               {showError("password") && (
-                <p className="field-error" role="alert">{errors.password}</p>
+                <p className="field-error" id="password-error" role="alert">{errors.password}</p>
+              )}
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="confirmPassword">Confirm password</label>
+              <input
+                id="confirmPassword"
+                name="confirmPassword"
+                type="password"
+                autoComplete="new-password"
+                value={formData.confirmPassword}
+                onChange={handleChange}
+                onBlur={handleBlur}
+                placeholder="Re-enter your password"
+                aria-invalid={Boolean(showError("confirmPassword"))}
+                aria-describedby={showError("confirmPassword") ? "confirmPassword-error" : undefined}
+              />
+              {showError("confirmPassword") && (
+                <p className="field-error" id="confirmPassword-error" role="alert">{errors.confirmPassword}</p>
               )}
             </div>
 
@@ -321,16 +343,8 @@ function Signup() {
             </button>
           </form>
 
-          <div className="divider" role="separator">
-            <span />
-            <p>or</p>
-            <span />
-          </div>
-
-          <button type="button" className="google-button">
-            <GoogleIcon />
-            Sign up with Google
-          </button>
+          <div className="auth-divider"><span>or</span></div>
+          <GoogleSignInButton onSignedIn={() => navigate('/onboarding')} />
 
           <p className="signup-text">
             Already have an account?

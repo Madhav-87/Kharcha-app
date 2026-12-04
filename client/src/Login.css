@@ -442,6 +442,21 @@ input {
   font-weight: 700;
   cursor: pointer;
   transition: background 0.15s ease, transform 0.1s ease;
+  text-decoration: none;
+}
+
+.password-recovery-container .login-info .preview {
+  min-height: 80px;
+  display: flex;
+  align-items: center;
+}
+
+.password-recovery-success {
+  display: grid;
+  gap: 18px;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .login-button:hover:not(:disabled) {
@@ -470,46 +485,6 @@ input {
   to {
     transform: rotate(360deg);
   }
-}
-
-.divider {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin: 24px 0;
-}
-
-.divider span {
-  flex: 1;
-  height: 1px;
-  background: var(--line);
-}
-
-.divider p {
-  font-size: 13px;
-  color: var(--text-faint);
-}
-
-.google-button {
-  width: 100%;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  background: #fff;
-  color: var(--text);
-  font-size: 14.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.google-button:hover {
-  background: var(--field);
-  border-color: var(--text-faint);
 }
 
 .signup-text {
@@ -611,3 +586,5 @@ input {
     transition: none !important;
   }
 }
+/* Shared divider for the optional federated sign-in action. */
+.auth-divider{display:flex;align-items:center;gap:.75rem;margin:1.15rem 0;color:#85899a;font-size:.85rem}.auth-divider::before,.auth-divider::after{content:"";height:1px;flex:1;background:#e4e5ec}.google-sign-in-unavailable{margin:.75rem 0;color:#74798b;font-size:.875rem;text-align:center}
